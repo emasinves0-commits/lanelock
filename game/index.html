@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LANELOCK — press the same flank and Gorsehaven learns it</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="masthead">
+  <div class="logo">LANELOCK</div>
+  <div class="tag">Press the same flank and Gorsehaven learns it: every attack builds momentum and the read that strangles it — 12 matchdays, 3 lanes, 18 named players, 4 rival clubs.</div>
+  <div id="seasonCard" class="season-card">CLUB $4,200</div>
+</header>
+
+<main class="layout">
+  <section class="stage">
+    <div id="topStrip" class="top-strip"></div>
+    <div class="canvas-wrap">
+      <canvas id="pitch" width="960" height="596"></canvas>
+      <div id="screenTitle" class="overlay">
+        <h1>LANELOCK</h1>
+        <p class="lede">You are <b>Kestrel Rovers</b>. Attack down a lane and it works — until Gorsehaven reads it, doubles up, and the space strangles itself. The winning skill is abandoning the lane that is working <i>before</i> it stops working.</p>
+        <div class="howto">
+          <span><b>WASD / ←↑→↓</b> move</span><span><b>X / click</b> pass (travels)</span>
+          <span><b>SPACE</b> shoot (rises)</span><span><b>SHIFT</b> sprint — stamina drains</span>
+          <span><b>C</b> switch defender</span><span><b>1·2·3</b> tempo PATIENT / BALANCED / PRESS</span>
+        </div>
+        <p class="fine">12 matchdays · 3 lanes · 18 named players · 4 rival clubs · promotion pays $6,000 · relegation fines $2,400. Legs carry across weeks: milk the left lane and Maro Venn's hamstring goes by matchday 6.</p>
+        <button id="startBtn" class="big">KICK OFF THE SEASON</button>
+        <p class="fine">Demo running behind this card — press any key in a match to take control.</p>
+      </div>
+      <div id="screenFull" class="overlay hidden">
+        <div id="fullBody"></div>
+        <button id="nextBtn" class="big">NEXT MATCHDAY</button>
+      </div>
+      <div id="screenEnd" class="overlay hidden">
+        <div id="seasonEnd"></div>
+        <button id="againBtn" class="big">PLAY ANOTHER SEASON</button>
+      </div>
+    </div>
+    <div id="warning" class="warning calm">ROTATE LANES</div>
+    <div id="eventLine" class="event">Kick-off.</div>
+    <div id="tempoBtns" class="tempos">
+      <span>TEMPO</span>
+      <button data-tempo="PATIENT">1 PATIENT — cools the read</button>
+      <button data-tempo="BALANCED" class="on">2 BALANCED</button>
+      <button data-tempo="PRESS">3 PRESS — teaches faster, pays in heat</button>
+    </div>
+  </section>
+
+  <aside class="rail">
+    <div class="panel"><h3>THE THREE LANES — PROFIT vs READ</h3><div id="lanes"></div></div>
+    <div class="panel"><h3>KESTREL LEGS — 18 NAMED PLAYERS</h3><div id="squad"></div></div>
+    <div class="panel"><h3>SEASON TABLE — PROMOTION LINE PAYS $6,000</h3><div id="table"></div></div>
+    <div class="panel"><h3>TODAY'S BOOK — EVERY POSSESSION PRICED</h3><div id="ledger"></div></div>
+  </aside>
+</main>
+
+<footer class="foot">LANELOCK — an original soccer game. Kestrel Rovers, Gorsehaven Athletic, Millbrook United, Thistledown City and Barrowmere FC are fictional clubs. No network, no assets: every pixel is drawn by the game's own code.</footer>
+<script type="module" src="src/game.js"></script>
+</body>
+</html>
