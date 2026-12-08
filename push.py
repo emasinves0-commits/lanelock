@@ -29,7 +29,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 FILES = [
     "main.ts", "LICENSE", "README.md", "vendor/makefun-game.ts",
     "game/index.html", "game/styles.css",
-    "game/src/lane-read-model.js", "game/src/squad-fatigue.js",
+    "game/src/lane-read-model.js", "game/src/lane-call.js", "game/src/squad-fatigue.js",
     "game/src/match-engine.js", "game/src/season-table.js",
     "game/src/pitch-engine.js", "game/src/pitch-renderer.js",
     "game/src/hud-panels.js", "game/src/game.js",
