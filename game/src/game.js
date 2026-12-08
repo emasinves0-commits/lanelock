@@ -1,0 +1,411 @@
+// game.js — LANELOCK main loop: pitch match inside a 12-matchday season.
+//
+// Screens: TITLE (how to play, live demo visible behind the card) →
+// MATCH (real-time pitch, keyboard + mouse) → FULL TIME (result, gate
+// money, table) → next matchday, until the season ends and the
+// promotion money settles. Demo mode (attract) plays itself with the
+// rotation AI; any key takes control. The stage() hooks freeze real
+// match states for the store screenshots — every screenshot is a live
+// render of this game's own code at a staged moment.
+
+import { LANES, makeLaneState, applyAttack, clamp } from './lane-read-model.js';
+import { makeSquad, recoverWeek } from './squad-fatigue.js';
+import { makePitchMatch, tickPitch, laneOf, PITCH_W, PITCH_H } from './pitch-engine.js';
+import { drawPitch, drawPlayers, drawBall, drawCrowd, drawGoalBanner, drawLanePills } from './pitch-renderer.js';
+import { makeSeason, currentRival, settleMatchday, seasonPayout, positionLabel } from './season-table.js';
+import { money, lanePanels, squadPanel, tablePanel, ledgerPanel, warningLine, topStrip } from './hud-panels.js';
+import { makeRng } from './match-engine.js';
+
+const canvas = document.getElementById('pitch');
+const ctx = canvas.getContext('2d');
+const els = {};
+for (const id of ['topStrip', 'lanes', 'squad', 'table', 'ledger', 'warning', 'eventLine', 'screenTitle', 'screenFull', 'seasonCard', 'tempoBtns', 'fullBody', 'seasonEnd']) {
+  els[id] = document.getElementById(id);
+}
+
+const state = {
+  screen: 'title', // title | match | fulltime | seasonend
+  season: makeSeason(),
+  squad: makeSquad(),
+  match: null,
+  lanes: makeLaneState(),
+  rng: makeRng(20261207),
+  tempo: 'BALANCED',
+  money: 4200,
+  demo: true,
+  frozen: false,
+  lastFull: null,
+  demoClock: 0,
+};
+
+const input = { up: false, down: false, left: false, right: false, sprint: false, pass: false, shoot: false, switchP: false };
+const KEYMAP = {
+  ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down',
+  ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
+  ShiftLeft: 'sprint', ShiftRight: 'sprint',
+  KeyX: 'pass', KeyJ: 'pass', Space: 'shoot', KeyK: 'shoot', KeyC: 'switchP', Tab: 'switchP',
+};
+addEventListener('keydown', (e) => {
+  const k = KEYMAP[e.code];
+  if (k) { input[k] = true; e.preventDefault(); }
+  if (state.screen === 'title' && (e.code === 'Enter' || e.code === 'Space')) startSeason();
+  if (state.screen === 'match' && state.demo && k) takeControl();
+  if (e.code === 'Digit1') setTempo('PATIENT');
+  if (e.code === 'Digit2') setTempo('BALANCED');
+  if (e.code === 'Digit3') setTempo('PRESS');
+});
+addEventListener('keyup', (e) => { const k = KEYMAP[e.code]; if (k) input[k] = false; });
+canvas.addEventListener('mousedown', (e) => {
+  if (state.screen === 'match' && state.demo) { takeControl(); return; }
+  if (state.screen === 'match') input.pass = true;
+});
+canvas.addEventListener('mouseup', () => { input.pass = false; });
+canvas.addEventListener('dblclick', () => { input.shoot = true; setTimeout(() => { input.shoot = false; }, 120); });
+
+function setTempo(t) {
+  state.tempo = t;
+  document.querySelectorAll('[data-tempo]').forEach((b) => b.classList.toggle('on', b.dataset.tempo === t));
+}
+document.querySelectorAll('[data-tempo]').forEach((b) => b.addEventListener('click', () => setTempo(b.dataset.tempo)));
+document.getElementById('startBtn').addEventListener('click', startSeason);
+document.getElementById('nextBtn').addEventListener('click', nextMatchday);
+document.getElementById('againBtn').addEventListener('click', () => location.reload());
+
+function startSeason() {
+  state.season = makeSeason();
+  state.squad = makeSquad();
+  state.money = 4200;
+  state.frozen = false;
+  startMatch(false);
+}
+
+function takeControl() {
+  state.demo = false;
+  state.frozen = false;
+  if (state.match) state.match.demo = false;
+  els.eventLine.textContent = 'You have control — WASD move, X pass, SPACE shoot, SHIFT sprint, C switch. Rotate lanes before they read you.';
+}
+
+function startMatch(demo) {
+  const rival = currentRival(state.season);
+  state.match = makePitchMatch(rival.strength, rival.press);
+  state.match.rivalColour = rival.colour;
+  state.match.awayName = rival.name;
+  state.match.rivalShort = rival.short;
+  state.match.demo = demo;
+  state.demo = demo;
+  state.lanes = makeLaneState();
+  state.screen = 'match';
+  els.screenTitle.classList.add('hidden');
+  els.screenFull.classList.add('hidden');
+  els.eventLine.textContent = demo
+    ? 'DEMO — Kestrel AI rotates lanes the way the game teaches. Press any key to take control.'
+    : `Matchday ${state.season.matchday}: Kestrel Rovers vs ${rival.name}. Shape a move — do not chase the ball.`;
+  renderHud();
+}
+
+function nextMatchday() {
+  if (state.season.finished) { showSeasonEnd(); return; }
+  state.frozen = false;
+  startMatch(false);
+}
+
+function finishMatch() {
+  const m = state.match;
+  const rival = currentRival(state.season);
+  const diff = m.scoreFor - m.scoreAgainst;
+  const bonus = diff > 0 ? 1800 + diff * 350 : diff === 0 ? 620 : -480;
+  const gate = 2600 + m.crowd * 18 + m.shotsFor * 40 + bonus;
+  const physio = recoverWeek(state.squad);
+  state.money += gate - physio;
+  const { position } = settleMatchday(state.season, m.scoreFor, m.scoreAgainst, 20261207);
+  state.lastFull = { rival: rival.name, sf: m.scoreFor, sa: m.scoreAgainst, gate, physio, bonus, position };
+  state.screen = 'fulltime';
+  els.fullBody.innerHTML = `
+    <h2>FULL TIME — Kestrel ${m.scoreFor}–${m.scoreAgainst} ${rival.short}</h2>
+    <p>${diff > 0 ? 'A win built on rotation: the lanes you abandoned cooled, the lane you struck was fresh.' : diff === 0 ? 'A draw. The read caught up with you late — switch earlier next week.' : 'Beaten. They read your favourite lane and lived in it.'}</p>
+    <div class="fullgrid">
+      <span>SHOTS ${m.shotsFor}–${m.shotsAgainst}</span><span>PASSES ${m.passesFor}–${m.passesAgainst}</span>
+      <span>LANE GOALS L${m.laneGoals.LEFT} C${m.laneGoals.CENTRE} R${m.laneGoals.RIGHT}</span>
+      <span>GATE ${money(gate)}</span><span>PHYSIO ${money(-physio)}</span><span>CLUB ${money(state.money)}</span>
+      <span>TABLE: ${positionLabel(position)}</span><span>SEASON PAYOUT IF NOW: ${money(seasonPayout(position))}</span>
+    </div>`;
+  els.screenFull.classList.remove('hidden');
+  document.getElementById('nextBtn').textContent = state.season.finished ? 'SEE SEASON RESULT' : `MATCHDAY ${state.season.matchday} — NEXT`;
+  renderHud();
+}
+
+function showSeasonEnd() {
+  const table = [...state.season.clubs].sort((a, b) => b.points - a.points || (b.gf - b.ga) - (a.gf - a.ga));
+  const pos = table.findIndex((c) => c.you) + 1;
+  const payout = seasonPayout(pos);
+  state.money += payout;
+  els.seasonEnd.innerHTML = `<h2>SEASON OVER — ${positionLabel(pos)}</h2>
+    <p>Kestrel Rovers finish ${positionLabel(pos)} after 12 matchdays. Season payout ${money(payout)}. Club balance ${money(state.money)}.</p>
+    <p>${pos <= 2 ? 'Promoted — because you kept abandoning the lane that was working before it stopped working.' : 'The read won this year. Rotate earlier, press in bursts, and protect Maro Venn’s legs.'}</p>`;
+  els.screenFull.classList.add('hidden');
+  document.getElementById('screenEnd').classList.remove('hidden');
+  state.screen = 'seasonend';
+}
+
+function laneReadMap() {
+  return { LEFT: state.lanes.LEFT.read, CENTRE: state.lanes.CENTRE.read, RIGHT: state.lanes.RIGHT.read };
+}
+function laneSpaceMap() {
+  return { LEFT: state.lanes.LEFT.space, CENTRE: state.lanes.CENTRE.space, RIGHT: state.lanes.RIGHT.space };
+}
+
+function handleEvents(events) {
+  const m = state.match;
+  for (const ev of events) {
+    if (ev.type === 'SHOT' || (ev.type === 'GOAL' && ev.team === 'home')) {
+      const lane = ev.lane || laneOf(m.ball.y);
+      applyAttack(state.lanes, lane, state.tempo, state.rng);
+    }
+    if (ev.type === 'PASS') {
+      const lane = laneOf(m.ball.y);
+      state.lanes[lane].read = clamp(state.lanes[lane].read + 2, 0, 99);
+    }
+    if (ev.type === 'FULLTIME') finishMatch();
+  }
+  // continuous read pressure: standing in a lane with the ball teaches it
+  if (m.ball.owner && m.ball.owner.team === 'home') {
+    const lane = laneOf(m.ball.owner.y);
+    state.lanes[lane].read = clamp(state.lanes[lane].read + 0.05, 0, 99);
+  }
+  for (const name of LANES) {
+    if (!m.ball.owner || m.ball.owner.team !== 'home' || laneOf(m.ball.owner.y) !== name) {
+      state.lanes[name].read = clamp(state.lanes[name].read - 0.03, 4, 99);
+      state.lanes[name].fatigue = clamp(state.lanes[name].fatigue - 0.02, 2, 99);
+    }
+  }
+  els.eventLine.textContent = m.lastEvent;
+}
+
+function renderHud() {
+  const m = state.match;
+  if (!m) return;
+  // squad legs mirror the pitch: named Kestrel players tire in real time
+  for (const p of state.squad) {
+    const onPitch = m.home.find((h) => h.name === p.name);
+    if (onPitch) p.fatigue = Math.max(p.fatigue, Math.round(100 - onPitch.stamina));
+  }
+  const fake = { lanes: state.lanes, momentum: m.crowd, urgency: clamp(20 + m.scoreFor * 14 - m.scoreAgainst * 6, 5, 95), rival: { short: m.rivalShort || currentRival(state.season).short } };
+  els.topStrip.innerHTML = topStrip(m, state.season);
+  els.lanes.innerHTML = lanePanels(fake, state.squad);
+  els.squad.innerHTML = squadPanel(state.squad);
+  els.table.innerHTML = tablePanel(state.season);
+  const logMatch = { log: m.log || [] };
+  els.ledger.innerHTML = ledgerPanel(logMatch) || '<div class="ledger-empty">Possessions are priced here as the match runs.</div>';
+  const w = warningLine(fake, state.squad);
+  els.warning.className = 'warning ' + w.cls;
+  els.warning.textContent = w.text;
+  els.seasonCard.innerHTML = `CLUB ${money(state.money)} · TEMPO ${state.tempo} · ${state.demo ? 'DEMO (any key = control)' : 'YOU CONTROL KESTREL'}`;
+}
+
+// --- Screenshot staging -------------------------------------------------
+// Freeze a real match state at a chosen moment. The render loop keeps
+// drawing (crowd bounces, confetti falls) but the simulation holds, so
+// the screenshot is a true render of the game's own code.
+function stageBase(clock, sf, sa, shots, passes, crowd) {
+  startMatch(true);
+  const m = state.match;
+  m.kickoffPause = 0;
+  m.clock = clock;
+  m.scoreFor = sf; m.scoreAgainst = sa;
+  m.shotsFor = shots[0]; m.shotsAgainst = shots[1];
+  m.passesFor = passes[0]; m.passesAgainst = passes[1];
+  m.crowd = crowd;
+  return m;
+}
+function setLanes(left, centre, right) {
+  state.lanes.LEFT = left;
+  state.lanes.CENTRE = centre;
+  state.lanes.RIGHT = right;
+}
+function place(p, x, y) { p.x = x; p.y = y; p.vx = 0; p.vy = 0; }
+function trailTo(ball, x1, y1, x2, y2, zPeak) {
+  ball.trail = [];
+  for (let i = 0; i < 12; i++) {
+    const f = i / 12;
+    ball.trail.push({ x: x1 + (x2 - x1) * f, y: y1 + (y2 - y1) * f, z: Math.sin(f * Math.PI) * zPeak });
+  }
+}
+
+const STAGES = {
+  // Cover: the goal moment — ball in the net, banner, confetti, the
+  // solved LEFT lane screaming its alarm while the fresh RIGHT lane
+  // produced the goal. Scoreboard, clock, crowd, dollars: one frame.
+  cover() {
+    const m = stageBase(63, 3, 1, [9, 5], [38, 27], 88);
+    m.laneGoals = { LEFT: 1, CENTRE: 1, RIGHT: 1 };
+    m.laneAttacks = { LEFT: 6, CENTRE: 3, RIGHT: 3 };
+    setLanes(
+      { read: 84, fatigue: 47, space: 31, uses: 6, goals: 1, chances: 3 },
+      { read: 41, fatigue: 22, space: 52, uses: 3, goals: 1, chances: 2 },
+      { read: 16, fatigue: 11, space: 74, uses: 3, goals: 1, chances: 2 },
+    );
+    const scorer = m.home[9]; // Silas Brandt
+    place(scorer, 812, 330);
+    place(m.home[10], 760, 430); // Wren Halloway, the crosser
+    place(m.home[8], 700, 150);
+    place(m.home[6], 560, 290);
+    place(m.home[7], 620, 470);
+    place(m.home[5], 430, 180);
+    place(m.away[0], 914, 238); m.away[0].dive = -1; // Pell GK, beaten
+    place(m.away[2], 860, 300);
+    place(m.away[4], 880, 410);
+    place(m.away[3], 840, 180);
+    place(m.away[5], 352, 70); // doubled up on the solved LEFT lane
+    place(m.away[7], 402, 140);
+    place(m.away[6], 660, 250);
+    m.scorer = scorer;
+    m.goalFor = true;
+    m.goalBanner = 2.6;
+    m.crowdFlash = 1;
+    m.ball.owner = null;
+    m.ball.loose = true;
+    m.ball.x = 944; m.ball.y = 306; m.ball.z = 8; m.ball.vx = 0; m.ball.vy = 0;
+    m.ball.lastPlayer = scorer;
+    trailTo(m.ball, 768, 424, 940, 308, 26);
+    m.ball.shotFrom = { x: 812, y: 330 };
+    m.lastEvent = 'GOAL! Silas Brandt finishes the fresh RIGHT lane — Gorsehaven read LEFT all half, Kestrel struck where the space was.';
+    state.frozen = true;
+    renderHud();
+  },
+  // The shot rising: ball mid-flight on its arc, keeper diving, the
+  // doubled-up LEFT corridor visible behind the play.
+  shot() {
+    const m = stageBase(71, 2, 1, [9, 6], [41, 30], 76);
+    m.laneGoals = { LEFT: 1, CENTRE: 1, RIGHT: 0 };
+    setLanes(
+      { read: 79, fatigue: 44, space: 34, uses: 6, goals: 1, chances: 3 },
+      { read: 45, fatigue: 24, space: 52, uses: 3, goals: 1, chances: 2 },
+      { read: 18, fatigue: 12, space: 71, uses: 2, goals: 0, chances: 1 },
+    );
+    const shooter = m.home[10]; // Wren Halloway
+    place(shooter, 648, 428);
+    place(m.home[9], 720, 320);
+    place(m.home[8], 540, 140);
+    place(m.home[6], 500, 300);
+    place(m.home[7], 580, 480);
+    place(m.away[0], 914, 330); m.away[0].dive = 1;
+    place(m.away[4], 830, 430);
+    place(m.away[2], 850, 270);
+    place(m.away[5], 320, 88);
+    place(m.away[7], 372, 126);
+    place(m.away[1], 700, 120);
+    m.ball.owner = null;
+    m.ball.loose = true;
+    m.ball.x = 788; m.ball.y = 372; m.ball.z = 72; m.ball.vx = 520; m.ball.vy = -60; m.ball.vz = 30;
+    m.ball.lastPlayer = shooter;
+    m.ball.shotFrom = { x: 648, y: 428 };
+    trailTo(m.ball, 648, 428, 786, 374, 80);
+    m.lastEvent = 'Wren Halloway lets fly from the fresh RIGHT lane — the shot rises over the press!';
+    state.frozen = true;
+    renderHud();
+  },
+  // Shaping the move: the pass travels into the unread lane while two
+  // defenders press the passer — depth you can see.
+  pass() {
+    const m = stageBase(38, 1, 1, [5, 4], [24, 19], 64);
+    m.laneGoals = { LEFT: 1, CENTRE: 0, RIGHT: 0 };
+    setLanes(
+      { read: 68, fatigue: 38, space: 38, uses: 5, goals: 1, chances: 2 },
+      { read: 36, fatigue: 20, space: 55, uses: 2, goals: 0, chances: 1 },
+      { read: 14, fatigue: 9, space: 76, uses: 1, goals: 0, chances: 0 },
+    );
+    const passer = m.home[6]; // Odo Ferreira
+    const receiver = m.home[10]; // Wren Halloway
+    place(passer, 402, 316);
+    place(receiver, 586, 452);
+    place(m.home[9], 640, 300);
+    place(m.home[8], 470, 130);
+    place(m.home[7], 520, 500);
+    place(m.home[5], 300, 210);
+    place(m.away[5], 438, 288); // pressing pair
+    place(m.away[7], 430, 352);
+    place(m.away[2], 800, 260);
+    place(m.away[4], 820, 420);
+    place(m.away[0], 914, 282);
+    place(m.away[6], 620, 180);
+    m.ball.owner = null;
+    m.ball.loose = true;
+    m.ball.x = 498; m.ball.y = 388; m.ball.z = 12; m.ball.vx = 380; m.ball.vy = 120; m.ball.vz = 10;
+    m.ball.lastPlayer = passer;
+    m.ball.passLine = { x1: passer.x, y1: passer.y, x2: receiver.x, y2: receiver.y, t: m.time };
+    trailTo(m.ball, 402, 316, 496, 386, 14);
+    m.lastEvent = 'Odo Ferreira slides it right under pressure — the pass travels into the lane Gorsehaven have not read.';
+    state.frozen = true;
+    renderHud();
+  },
+  // Full time: the match can end — result, gate money, table, payout.
+  full() {
+    const m = stageBase(90, 3, 1, [11, 6], [47, 33], 84);
+    m.laneGoals = { LEFT: 1, CENTRE: 1, RIGHT: 1 };
+    setLanes(
+      { read: 82, fatigue: 52, space: 30, uses: 6, goals: 1, chances: 3 },
+      { read: 44, fatigue: 26, space: 51, uses: 3, goals: 1, chances: 2 },
+      { read: 19, fatigue: 14, space: 72, uses: 3, goals: 1, chances: 2 },
+    );
+    place(m.home[9], 700, 320);
+    place(m.home[10], 760, 440);
+    place(m.home[8], 640, 150);
+    place(m.away[0], 914, 280);
+    place(m.away[2], 840, 300);
+    m.ball.owner = null;
+    m.ball.loose = true;
+    m.ball.x = 480; m.ball.y = 280; m.ball.z = 0; m.ball.vx = 0; m.ball.vy = 0;
+    m.ball.trail = [];
+    state.frozen = true;
+    finishMatch();
+    renderHud();
+  },
+};
+
+function stage(name) {
+  const fn = STAGES[name];
+  if (fn) fn();
+}
+
+let last = performance.now();
+let hudTimer = 0;
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  const t = now / 1000;
+  if (state.screen === 'title' && !state.match) startMatch(true);
+  if ((state.screen === 'match' || state.screen === 'fulltime' || state.screen === 'title') && state.match) {
+    if ((state.screen === 'match' || state.screen === 'title') && !state.frozen) {
+      const events = tickPitch(state.match, input, dt, laneReadMap(), state.rng);
+      handleEvents(events);
+      if (state.demo) {
+        state.demoClock += dt;
+        if (state.match.over) {
+          const wasTitle = state.screen === 'title';
+          startMatch(true);
+          if (wasTitle) { state.screen = 'title'; els.screenTitle.classList.remove('hidden'); }
+        }
+      }
+      hudTimer += dt;
+      if (hudTimer > 0.25) { hudTimer = 0; renderHud(); }
+    }
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    drawCrowd(ctx, state.match, t, canvas.width);
+    ctx.save();
+    ctx.translate(0, 40);
+    drawPitch(ctx, state.match, laneReadMap(), laneSpaceMap(), t);
+    drawBall(ctx, state.match, t);
+    drawPlayers(ctx, state.match, t);
+    drawLanePills(ctx, laneReadMap(), laneSpaceMap());
+    drawGoalBanner(ctx, state.match, t);
+    ctx.restore();
+  }
+  requestAnimationFrame(frame);
+}
+
+window.LANELOCK = { state, startSeason, startMatch, finishMatch, setTempo, stage };
+startMatch(true);
+state.screen = 'title';
+els.screenTitle.classList.remove('hidden');
+requestAnimationFrame(frame);
