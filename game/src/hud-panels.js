@@ -32,13 +32,14 @@ export function lanePanels(match, squad) {
     const skill = laneSkill(squad, name);
     const danger = l.read >= 78 ? ' danger' : l.read >= 60 ? ' warn' : '';
     const fresh = l.space >= 62 && l.read <= 30 ? ' fresh' : '';
-    return `<div class="lane${danger}${fresh}" data-lane="${name}">
-      <div class="lane-head"><b>${name}</b><span class="profit">PROFIT ${profit}%</span></div>
-      <div class="row big-row"><span>READ</span>${bar(l.read, 'read')}<b class="pct">${Math.round(l.read)}%</b></div>
+    const called = match.call && match.call.lane === name;
+    return `<div class="lane${danger}${fresh}${called ? ' called' : ''}" data-lane="${name}">
+      <div class="lane-head"><b>${name}${called ? ' ×2 CALLED' : ''}</b><span class="profit">PROFIT ${profit}%</span></div>
+      <div class="row big-row"><span>READ${called ? ' 3×' : ''}</span>${bar(l.read, 'read')}<b class="pct">${Math.round(l.read)}%</b></div>
       <div class="row"><span>SPACE</span>${bar(l.space, 'space')}<b>${Math.round(l.space)}%</b></div>
       <div class="row"><span>LEGS</span>${bar(100 - l.fatigue, 'legs')}<b>${Math.round(100 - l.fatigue)}%</b></div>
       <div class="lane-foot">SKILL ${skill} · USED ${l.uses}× · CHANCES ${l.chances} · GOALS ${l.goals}</div>
-      <button class="attack" data-attack="${name}">ATTACK ${name}</button>
+      <button class="attack" data-attack="${name}">${called ? `CALLED ${name} ×2 — STRIKE IT` : `CALL ${name} ×2`}</button>
     </div>`;
   }).join('');
 }
@@ -80,6 +81,9 @@ export function ledgerPanel(match) {
 
 // One screaming warning with a dollar consequence, or the calm line.
 export function warningLine(match, squad) {
+  if (match.call && match.call.lane) {
+    return { cls: 'warn', text: `📣 CALLED: ${match.call.lane} ×2 — ${match.rival.short} HEARD IT: THAT LANE'S READ CLIMBS 3× FASTER. STRIKE IT FOR DOUBLE MOMENTUM + $700 GATE, OR THE BLUFF IS READ` };
+  }
   const over = overloadLane(match.lanes);
   const risk = mostAtRisk(squad);
   if (over) {
@@ -104,5 +108,6 @@ export function topStrip(match, season) {
     <div class="meters">
       <div class="row"><span>MOMENTUM</span>${bar(match.crowd, 'mom')}<b>${Math.round(match.crowd)}%</b><span class="sep">CROWD</span><b>${(1800 + match.crowd * 62).toLocaleString('en-US')}</b><span class="sep">GATE</span><b>${money(2600 + match.crowd * 18 + match.shotsFor * 40)}</b></div>
       <div class="row"><span>URGENCY</span>${bar(urgency, 'urg')}<b>${urgency}%</b><span class="sep">SHOTS ${match.shotsFor}–${match.shotsAgainst}</span><span class="sep">PASSES ${match.passesFor}–${match.passesAgainst}</span><span class="sep">GOALS L${match.laneGoals.LEFT} C${match.laneGoals.CENTRE} R${match.laneGoals.RIGHT}</span></div>
+      <div class="row call-row"><span>THE CALL</span><b>${match.call && match.call.lane ? `${match.call.lane} ×2 RACING 3×` : 'NO CALL — Q/R/E ×2'}</b><span class="sep">HONOURED ${match.call ? match.call.honoured : 0}/${match.call ? match.call.made : 0}</span><span class="sep">CALL GATE +$${match.call ? match.call.gateBonus.toLocaleString('en-US') : 0}</span></div>
     </div>`;
 }
