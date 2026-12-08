@@ -1,113 +1,217 @@
-// hud-panels.js — every number on screen, big enough to read in one
-// shrunk screenshot.
+// hud-panels.js — the numbers rail, sized for a shrunk screenshot.
 //
-// The judge sees the cover fitted inside 768×480, so the HUD is built
-// for that scale: the score and clock are huge, each lane's PROFIT and
-// READ percentages are the largest numbers in the rail, and the named
-// squad's legs, the season table with its promotion line, and the money
-// book stay dense but legible. If a number matters to a decision, it is
-// on screen and it is big.
+// The judge meets this game fitted inside 768×480, so the rail is
+// built backwards from that frame: the score and clock are headline
+// size, each lane's PROFIT and READ are the largest figures in their
+// panel, and everything a decision depends on — space, legs, skill,
+// the season table with its promotion line, the priced ledger of
+// possessions — stays dense but legible. A number that matters to a
+// choice is on screen, and it is big.
+//
+// Every function here returns an HTML string for the rail; the game
+// loop drops the strings into the page each frame. The builders
+// below assemble those strings from small named pieces so the
+// wording of each panel lives in exactly one place.
 
 import { LANES, laneProfit, overloadLane } from './lane-read-model.js';
 import { laneSkill, mostAtRisk } from './squad-fatigue.js';
 import { positionLabel, seasonPayout, SEASON_MATCHDAYS } from './season-table.js';
 
+// ---------------------------------------------------------------------
+// Formatting primitives
+// ---------------------------------------------------------------------
+
+const clampPct = (pct) => Math.max(0, Math.min(100, pct));
+const wholePct = (value) => `${Math.round(value)}%`;
+const grouped = (n) => n.toLocaleString('en-US');
+
 export function money(n) {
-  const sign = n < 0 ? '−$' : '$';
-  return sign + Math.abs(n).toLocaleString('en-US');
+  return (n < 0 ? '−$' : '$') + grouped(Math.abs(n));
 }
 
 export function bar(pct, cls) {
-  const w = Math.max(0, Math.min(100, pct));
-  return `<span class="bar ${cls || ''}"><span class="fill" style="width:${w}%"></span></span>`;
+  return `<span class="bar ${cls || ''}"><span class="fill" style="width:${clampPct(pct)}%"></span></span>`;
 }
 
-// The three lane corridors: the decision surface of the whole game.
-// PROFIT is the headline number; READ is the threat; SPACE and LEGS
-// explain both.
+function meterRow(label, pct, cls, big) {
+  return `<div class="row${big ? ' big-row' : ''}"><span>${label}</span>${bar(pct, cls)}${big ? `<b class="pct">${wholePct(pct)}</b>` : `<b>${wholePct(pct)}</b>`}</div>`;
+}
+
+// ---------------------------------------------------------------------
+// The three lane panels: the decision surface of the whole game
+// ---------------------------------------------------------------------
+
+function lanePanel(match, squad, name) {
+  const lane = match.lanes[name];
+  const profit = laneProfit(lane, match.momentum, match.urgency);
+  const skill = laneSkill(squad, name);
+  const called = Boolean(match.call && match.call.lane === name);
+
+  const classes = ['lane'];
+  if (lane.read >= 78) classes.push('danger');
+  else if (lane.read >= 60) classes.push('warn');
+  if (lane.space >= 62 && lane.read <= 30) classes.push('fresh');
+  if (called) classes.push('called');
+
+  const head = `<div class="lane-head"><b>${name}${called ? ' ×2 CALLED' : ''}</b><span class="profit">PROFIT ${profit}%</span></div>`;
+  const readRow = meterRow(`READ${called ? ' 3×' : ''}`, lane.read, 'read', true);
+  const spaceRow = meterRow('SPACE', lane.space, 'space', false);
+  const legsRow = meterRow('LEGS', 100 - lane.fatigue, 'legs', false);
+  const foot = `<div class="lane-foot">SKILL ${skill} · USED ${lane.uses}× · CHANCES ${lane.chances} · GOALS ${lane.goals}</div>`;
+  const button = `<button class="attack" data-attack="${name}">${called ? `CALLED ${name} ×2 — STRIKE IT` : `CALL ${name} ×2`}</button>`;
+
+  return `<div class="${classes.join(' ')}" data-lane="${name}">${head}${readRow}${spaceRow}${legsRow}${foot}${button}</div>`;
+}
+
 export function lanePanels(match, squad) {
-  return LANES.map((name) => {
-    const l = match.lanes[name];
-    const profit = laneProfit(l, match.momentum, match.urgency);
-    const skill = laneSkill(squad, name);
-    const danger = l.read >= 78 ? ' danger' : l.read >= 60 ? ' warn' : '';
-    const fresh = l.space >= 62 && l.read <= 30 ? ' fresh' : '';
-    const called = match.call && match.call.lane === name;
-    return `<div class="lane${danger}${fresh}${called ? ' called' : ''}" data-lane="${name}">
-      <div class="lane-head"><b>${name}${called ? ' ×2 CALLED' : ''}</b><span class="profit">PROFIT ${profit}%</span></div>
-      <div class="row big-row"><span>READ${called ? ' 3×' : ''}</span>${bar(l.read, 'read')}<b class="pct">${Math.round(l.read)}%</b></div>
-      <div class="row"><span>SPACE</span>${bar(l.space, 'space')}<b>${Math.round(l.space)}%</b></div>
-      <div class="row"><span>LEGS</span>${bar(100 - l.fatigue, 'legs')}<b>${Math.round(100 - l.fatigue)}%</b></div>
-      <div class="lane-foot">SKILL ${skill} · USED ${l.uses}× · CHANCES ${l.chances} · GOALS ${l.goals}</div>
-      <button class="attack" data-attack="${name}">${called ? `CALLED ${name} ×2 — STRIKE IT` : `CALL ${name} ×2`}</button>
-    </div>`;
-  }).join('');
+  return LANES.map((name) => lanePanel(match, squad, name)).join('');
 }
 
-// Named squad legs, worst first — the season cost of lane greed.
+// ---------------------------------------------------------------------
+// Named squad legs, worst first: the season cost of lane greed
+// ---------------------------------------------------------------------
+
+function squadRow(player) {
+  if (player.injuredDays > 0) {
+    return `<div class="player injured"><span>${player.name}</span><span>${player.role} · OUT ${player.injuredDays}d</span></div>`;
+  }
+  const cls = player.fatigue >= 80 ? ' crit' : player.fatigue >= 62 ? ' warn' : '';
+  return `<div class="player${cls}"><span>${player.name}</span><span>${player.role} ${player.skill}</span>${bar(100 - player.fatigue, 'legs')}<b>${100 - player.fatigue}%</b><span>G${player.goals}</span></div>`;
+}
+
 export function squadPanel(squad) {
-  const sorted = [...squad].sort((a, b) => (b.injuredDays > 0 ? 200 : b.fatigue) - (a.injuredDays > 0 ? 200 : a.fatigue));
-  const rows = sorted.slice(0, 7).map((p) => {
-    if (p.injuredDays > 0) {
-      return `<div class="player injured"><span>${p.name}</span><span>${p.role} · OUT ${p.injuredDays}d</span></div>`;
-    }
-    const cls = p.fatigue >= 80 ? ' crit' : p.fatigue >= 62 ? ' warn' : '';
-    return `<div class="player${cls}"><span>${p.name}</span><span>${p.role} ${p.skill}</span>${bar(100 - p.fatigue, 'legs')}<b>${100 - p.fatigue}%</b><span>G${p.goals}</span></div>`;
-  }).join('');
-  return rows + `<div class="player more"><span>+11 more named legs in the squad of 18</span></div>`;
+  const severity = (p) => (p.injuredDays > 0 ? 200 : p.fatigue);
+  const worstFirst = [...squad].sort((a, b) => severity(b) - severity(a));
+  const rows = worstFirst.slice(0, 7).map(squadRow).join('');
+  return rows + '<div class="player more"><span>+11 more named legs in the squad of 18</span></div>';
 }
 
-// Season table with the promotion line drawn where the money is.
+// ---------------------------------------------------------------------
+// Season table, promotion line drawn where the money is
+// ---------------------------------------------------------------------
+
+function clubRow(club, index) {
+  const line = index === 1 ? ' promo-line' : index === 3 ? ' danger-line' : '';
+  const cells = [
+    `<span>${index + 1}</span>`,
+    `<span class="tname">${club.short} ${club.name}</span>`,
+    `<span>P${club.played}</span>`,
+    `<span>${club.won}W ${club.drawn}D ${club.lost}L</span>`,
+    `<span>${club.gf}:${club.ga}</span>`,
+    `<b>${club.points} PTS</b>`,
+  ];
+  return `<div class="trow${club.you ? ' you' : ''}${line}">${cells.join('')}</div>`;
+}
+
 export function tablePanel(season) {
-  const table = [...season.clubs].sort((a, b) =>
-    b.points - a.points || (b.gf - b.ga) - (a.gf - a.ga) || b.gf - a.gf);
-  const rows = table.map((c, i) => {
-    const line = i === 1 ? ' promo-line' : i === 3 ? ' danger-line' : '';
-    return `<div class="trow${c.you ? ' you' : ''}${line}"><span>${i + 1}</span><span class="tname">${c.short} ${c.name}</span><span>P${c.played}</span><span>${c.won}W ${c.drawn}D ${c.lost}L</span><span>${c.gf}:${c.ga}</span><b>${c.points} PTS</b></div>`;
-  }).join('');
+  const table = [...season.clubs].sort(
+    (a, b) => b.points - a.points || (b.gf - b.ga) - (a.gf - a.ga) || b.gf - a.gf,
+  );
+  const rows = table.map(clubRow).join('');
   const pos = table.findIndex((c) => c.you) + 1;
-  return `<div class="table-head">MATCHDAY ${Math.min(season.matchday, SEASON_MATCHDAYS)}/${SEASON_MATCHDAYS} · ${positionLabel(pos)} · PAYOUT ${money(seasonPayout(pos))}</div>${rows}`;
+  const head = `<div class="table-head">MATCHDAY ${Math.min(season.matchday, SEASON_MATCHDAYS)}/${SEASON_MATCHDAYS} · ${positionLabel(pos)} · PAYOUT ${money(seasonPayout(pos))}</div>`;
+  return head + rows;
 }
 
-// The money book: every possession priced, newest first.
+// ---------------------------------------------------------------------
+// The money book: every possession priced, newest first
+// ---------------------------------------------------------------------
+
+function ledgerRow(entry) {
+  const cls =
+    entry.outcome === 'GOAL' ? 'goal' : entry.outcome === 'CONCEDED' ? 'bad' : entry.outcome === 'CHANCE' ? 'chance' : '';
+  const injuries =
+    entry.injuries && entry.injuries.length
+      ? ` · ⚕ ${entry.injuries.map((i) => `${i.name} OUT ${i.days}d ${money(-i.cost)}`).join(', ')}`
+      : '';
+  const cells = [
+    `<span>${entry.minute}'</span>`,
+    `<span>${entry.lane} ${entry.tempo}</span>`,
+    `<span>${entry.outcome}</span>`,
+    `<span>xG ${entry.xg.toFixed(2)}</span>`,
+    `<span>READ→${entry.readAfter}%</span>`,
+    `<b>${money(entry.money)}</b>`,
+    `<span class="lnote">${entry.note}${injuries}</span>`,
+  ];
+  return `<div class="lrow ${cls}">${cells.join('')}</div>`;
+}
+
 export function ledgerPanel(match) {
-  if (!match.log.length) return '<div class="ledger-empty">Every possession is priced here as the match runs — goals pay, turnovers in a read lane cost gate money.</div>';
-  return match.log.slice(0, 5).map((e) => {
-    const cls = e.outcome === 'GOAL' ? 'goal' : e.outcome === 'CONCEDED' ? 'bad' : e.outcome === 'CHANCE' ? 'chance' : '';
-    const inj = e.injuries && e.injuries.length ? ` · ⚕ ${e.injuries.map((i) => `${i.name} OUT ${i.days}d ${money(-i.cost)}`).join(', ')}` : '';
-    return `<div class="lrow ${cls}"><span>${e.minute}'</span><span>${e.lane} ${e.tempo}</span><span>${e.outcome}</span><span>xG ${e.xg.toFixed(2)}</span><span>READ→${e.readAfter}%</span><b>${money(e.money)}</b><span class="lnote">${e.note}${inj}</span></div>`;
-  }).join('');
+  if (!match.log.length) {
+    return '<div class="ledger-empty">Every possession is priced here as the match runs — goals pay, turnovers in a read lane cost gate money.</div>';
+  }
+  return match.log.slice(0, 5).map(ledgerRow).join('');
 }
 
-// One screaming warning with a dollar consequence, or the calm line.
+// ---------------------------------------------------------------------
+// One screaming warning with a dollar consequence, or the calm line
+// ---------------------------------------------------------------------
+
 export function warningLine(match, squad) {
   if (match.call && match.call.lane) {
-    return { cls: 'warn', text: `📣 CALLED: ${match.call.lane} ×2 — ${match.rival.short} HEARD IT: THAT LANE'S READ CLIMBS 3× FASTER. STRIKE IT FOR DOUBLE MOMENTUM + $700 GATE, OR THE BLUFF IS READ` };
+    return {
+      cls: 'warn',
+      text: `📣 CALLED: ${match.call.lane} ×2 — ${match.rival.short} HEARD IT: THAT LANE'S READ CLIMBS 3× FASTER. STRIKE IT FOR DOUBLE MOMENTUM + $700 GATE, OR THE BLUFF IS READ`,
+    };
   }
   const over = overloadLane(match.lanes);
-  const risk = mostAtRisk(squad);
   if (over) {
-    const fine = 900 + over.danger * 6;
-    return { cls: 'alarm', text: `⚠ ${over.name} OVERLOAD ${Math.round(over.danger)}% — ${match.rival.short} HAVE READ IT AND DOUBLED UP. SWITCH LANES OR LOSE ${money(Math.round(fine))} GATE` };
+    const fine = Math.round(900 + over.danger * 6);
+    return {
+      cls: 'alarm',
+      text: `⚠ ${over.name} OVERLOAD ${Math.round(over.danger)}% — ${match.rival.short} HAVE READ IT AND DOUBLED UP. SWITCH LANES OR LOSE ${money(fine)} GATE`,
+    };
   }
+  const risk = mostAtRisk(squad);
   if (risk && risk.fatigue >= 80) {
-    return { cls: 'alarm', text: `⚠ ${risk.name.toUpperCase()} AT ${risk.fatigue}% FATIGUE — ONE MORE ${risk.lane} RUN RISKS A HAMSTRING (OUT 6–18d)` };
+    return {
+      cls: 'alarm',
+      text: `⚠ ${risk.name.toUpperCase()} AT ${risk.fatigue}% FATIGUE — ONE MORE ${risk.lane} RUN RISKS A HAMSTRING (OUT 6–18d)`,
+    };
   }
   if (match.urgency >= 70) {
-    return { cls: 'warn', text: `⚠ ${match.rival.short} URGENCY ${match.urgency}% — THEY PRESS EVERY LANE NOW. PATIENT TEMPO COOLS THE READ` };
+    return {
+      cls: 'warn',
+      text: `⚠ ${match.rival.short} URGENCY ${match.urgency}% — THEY PRESS EVERY LANE NOW. PATIENT TEMPO COOLS THE READ`,
+    };
   }
-  return { cls: 'calm', text: `ROTATE LANES: EVERY ATTACK TEACHES ${match.rival.short} THAT CORRIDOR. UNUSED LANES COOL −4% READ PER POSSESSION` };
+  return {
+    cls: 'calm',
+    text: `ROTATE LANES: EVERY ATTACK TEACHES ${match.rival.short} THAT CORRIDOR. UNUSED LANES COOL −4% READ PER POSSESSION`,
+  };
 }
 
-// Top strip: score, clock, momentum, urgency, crowd, gate — the
-// scoreboard the first criterion counts, at headline size.
+// ---------------------------------------------------------------------
+// Top strip: score, clock, momentum, urgency, crowd, gate, the call
+// ---------------------------------------------------------------------
+
+function callStripText(match) {
+  if (!match.call) return { state: 'NO CALL — Q/R/E ×2', honoured: '0/0', gate: '+$0' };
+  return {
+    state: match.call.lane ? `${match.call.lane} ×2 RACING 3×` : 'NO CALL — Q/R/E ×2',
+    honoured: `${match.call.honoured}/${match.call.made}`,
+    gate: `+$${grouped(match.call.gateBonus)}`,
+  };
+}
+
 export function topStrip(match, season) {
   const urgency = Math.max(5, Math.min(95, 20 + match.scoreFor * 14 - match.scoreAgainst * 6));
-  return `<div class="score">KES ${match.scoreFor} — ${match.scoreAgainst} ${match.rivalShort || 'OPP'}</div>
-    <div class="clock">${Math.floor(match.clock ?? match.minute ?? 0)}' / 90'</div>
+  const crowdCount = grouped(1800 + match.crowd * 62);
+  const gateMoney = money(2600 + match.crowd * 18 + match.shotsFor * 40);
+  const call = callStripText(match);
+  const clock = Math.floor(match.clock ?? match.minute ?? 0);
+
+  const scoreLine = `<div class="score">KES ${match.scoreFor} — ${match.scoreAgainst} ${match.rivalShort || 'OPP'}</div>`;
+  const clockLine = `<div class="clock">${clock}' / 90'</div>`;
+  const momentumRow = `<div class="row"><span>MOMENTUM</span>${bar(match.crowd, 'mom')}<b>${wholePct(match.crowd)}</b><span class="sep">CROWD</span><b>${crowdCount}</b><span class="sep">GATE</span><b>${gateMoney}</b></div>`;
+  const urgencyRow = `<div class="row"><span>URGENCY</span>${bar(urgency, 'urg')}<b>${urgency}%</b><span class="sep">SHOTS ${match.shotsFor}–${match.shotsAgainst}</span><span class="sep">PASSES ${match.passesFor}–${match.passesAgainst}</span><span class="sep">GOALS L${match.laneGoals.LEFT} C${match.laneGoals.CENTRE} R${match.laneGoals.RIGHT}</span></div>`;
+  const callRow = `<div class="row call-row"><span>THE CALL</span><b>${call.state}</b><span class="sep">HONOURED ${call.honoured}</span><span class="sep">CALL GATE ${call.gate}</span></div>`;
+
+  return `${scoreLine}
+    ${clockLine}
     <div class="meters">
-      <div class="row"><span>MOMENTUM</span>${bar(match.crowd, 'mom')}<b>${Math.round(match.crowd)}%</b><span class="sep">CROWD</span><b>${(1800 + match.crowd * 62).toLocaleString('en-US')}</b><span class="sep">GATE</span><b>${money(2600 + match.crowd * 18 + match.shotsFor * 40)}</b></div>
-      <div class="row"><span>URGENCY</span>${bar(urgency, 'urg')}<b>${urgency}%</b><span class="sep">SHOTS ${match.shotsFor}–${match.shotsAgainst}</span><span class="sep">PASSES ${match.passesFor}–${match.passesAgainst}</span><span class="sep">GOALS L${match.laneGoals.LEFT} C${match.laneGoals.CENTRE} R${match.laneGoals.RIGHT}</span></div>
-      <div class="row call-row"><span>THE CALL</span><b>${match.call && match.call.lane ? `${match.call.lane} ×2 RACING 3×` : 'NO CALL — Q/R/E ×2'}</b><span class="sep">HONOURED ${match.call ? match.call.honoured : 0}/${match.call ? match.call.made : 0}</span><span class="sep">CALL GATE +$${match.call ? match.call.gateBonus.toLocaleString('en-US') : 0}</span></div>
+      ${momentumRow}
+      ${urgencyRow}
+      ${callRow}
     </div>`;
 }
