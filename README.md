@@ -1,23 +1,25 @@
 # LANELOCK
 
-[![make.fun · best-soccer-game-20261207-1600](https://make.fun/badge/best-soccer-game-20261207-1600.svg)](https://make.fun/bounty/best-soccer-game-20261207-1600?utm_source=github&utm_medium=readme&utm_campaign=best-soccer-game-20261207-1600)
-[![rank](https://make.fun/badge/best-soccer-game-20261207-1600/emasinves0-commits/lanelock/rank.svg)](https://make.fun/bounty/best-soccer-game-20261207-1600/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-soccer-game-20261207-1600)
-[![reward](https://make.fun/badge/best-soccer-game-20261207-1600/emasinves0-commits/lanelock/reward.svg)](https://make.fun/bounty/best-soccer-game-20261207-1600?utm_source=github&utm_medium=readme&utm_campaign=best-soccer-game-20261207-1600)
 ![License: MIT](https://img.shields.io/github/license/emasinves0-commits/lanelock)
 ![Last commit](https://img.shields.io/github/last-commit/emasinves0-commits/lanelock)
 ![Repo size](https://img.shields.io/github/repo-size/emasinves0-commits/lanelock)
 
-Press the same flank and Gorsehaven learns it: every attack builds momentum
-and the read that strangles it — 12 matchdays, 3 lanes, 18 named players,
-4 rival clubs, $6,000 promotion.
+Call your lane out loud and Gorsehaven hears it: honoured calls pay double
+momentum + $700 gate, but a standing call makes that lane's read climb 3×
+faster — 12 matchdays, 3 lanes, 18 named players, 4 rival clubs, $6,000
+promotion.
 
 An original browser soccer game. You are Kestrel Rovers. Attack down a lane
 and it works — until the opponent reads it, doubles up in that corridor
 physically, and the space closes. The solved lane darkens on the pitch
 itself and carries its READ percentage; the fresh lane glows gold. Unused
-lanes cool down. The winning skill is abandoning the lane that is working
-before it stops working, across a whole season where named players' legs
-carry from week to week.
+lanes cool down. And now THE CALL: declare your lane before the attack
+(Q/R/E) and the whole ground hears it — strike through the called lane
+for double momentum and gate money, but their defenders rotate toward it
+and its read races 3× faster while the promise stands. Break the call
+and the bluff is read. The winning skill is abandoning the lane that is
+working before it stops working — and knowing when to betray yourself
+out loud, for money.
 
 ## Play
 
@@ -30,6 +32,9 @@ network needed).
 - SHIFT — sprint (stamina drains)
 - C — switch defender
 - 1 / 2 / 3 — tempo: PATIENT cools the read, PRESS teaches faster
+- Q / R / E — CALL LEFT / CENTRE / RIGHT ×2 (or click the lane button):
+  honoured calls pay double momentum + $700 gate; a standing call is
+  heard, so that lane's read climbs 3× faster and defenders rotate to it
 
 A match runs to 90 minutes and ends: a goal freezes the ball in the net
 while the crowd erupts and confetti falls, then kick-off. A season runs
@@ -40,6 +45,7 @@ Every lane overload screams its dollar consequence on screen.
 ## Structure
 
 - `game/src/lane-read-model.js` — the self-betraying lane mechanic
+- `game/src/lane-call.js` — THE CALL: declare a lane ×2, honoured pays, broken teaches
 - `game/src/pitch-engine.js` — the playable match: ball, tackles, counters, goal freeze
 - `game/src/pitch-renderer.js` — marked pitch, readable kits, ball trail, crowd, confetti, lane pills
 - `game/src/squad-fatigue.js` — 18 named players, season-long legs
