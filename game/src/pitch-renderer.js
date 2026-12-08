@@ -31,12 +31,21 @@ export function drawPitch(ctx, m, laneRead, laneSpace, t) {
   ctx.fillStyle = grad;
   ctx.fillRect(PITCH_W / 2 - 160, PITCH_H / 2 - 160, 320, 320);
 
-  // lane corridors: solved lane darkens, fresh lane glows
+  // lane corridors: solved lane darkens, fresh lane glows, and the
+  // CALLED lane pulses gold — they heard it, and the whole ground
+  // can see where the strike is promised.
   const laneY = { LEFT: 0, CENTRE: PITCH_H / 3, RIGHT: (PITCH_H * 2) / 3 };
   for (const name of ['LEFT', 'CENTRE', 'RIGHT']) {
     const read = laneRead[name];
     const space = laneSpace ? laneSpace[name] : 50;
-    if (read >= 60) {
+    if (m.callLane === name) {
+      const pulse = 0.16 + Math.abs(Math.sin(t * 3.2)) * 0.12;
+      ctx.fillStyle = `rgba(255,216,61,${pulse})`;
+      ctx.fillRect(0, laneY[name], PITCH_W, PITCH_H / 3);
+      ctx.strokeStyle = 'rgba(255,216,61,0.85)';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(4, laneY[name] + 4, PITCH_W - 8, PITCH_H / 3 - 8);
+    } else if (read >= 60) {
       ctx.fillStyle = `rgba(178,44,32,${0.10 + (read / 100) * 0.16})`;
       ctx.fillRect(0, laneY[name], PITCH_W, PITCH_H / 3);
     } else if (space >= 62 && read <= 30) {
@@ -83,38 +92,70 @@ export function drawPitch(ctx, m, laneRead, laneSpace, t) {
 }
 
 // Lane pills on the pitch — the decision, readable in one frame.
-// Drawn after the players so no sprite can cover the numbers.
-export function drawLanePills(ctx, laneRead, laneSpace) {
+// Drawn after the players so no sprite can cover the numbers. The
+// called lane's pill carries the ×2 promise and the racing read.
+export function drawLanePills(ctx, laneRead, laneSpace, call) {
   const laneY = { LEFT: 0, CENTRE: PITCH_H / 3, RIGHT: (PITCH_H * 2) / 3 };
   for (const name of ['LEFT', 'CENTRE', 'RIGHT']) {
     const read = Math.round(laneRead[name]);
     const space = laneSpace ? Math.round(laneSpace[name]) : 0;
     const y = laneY[name] + PITCH_H / 6;
-    const x = 196;
+    const x = 168;
     let label, sub, bg;
-    if (read >= 65) { label = `${name} READ ${read}%`; sub = 'DOUBLED UP — ABANDON IT'; bg = 'rgba(124,29,18,0.88)'; }
+    if (call && call.lane === name) { label = `${name} CALLED ×2 · READ ${read}%`; sub = 'THEY HEARD IT — READ RACING 3×'; bg = 'rgba(122,84,4,0.92)'; }
+    else if (read >= 65) { label = `${name} READ ${read}%`; sub = 'DOUBLED UP — ABANDON IT'; bg = 'rgba(124,29,18,0.88)'; }
     else if (space >= 62 && read <= 30) { label = `${name} SPACE ${space}%`; sub = 'FRESH — STRIKE HERE'; bg = 'rgba(20,53,47,0.88)'; }
     else { label = `${name} READ ${read}%`; sub = `SPACE ${space}%`; bg = 'rgba(11,18,32,0.78)'; }
     pill(ctx, x, y, label, sub, bg);
   }
 }
 
-function pill(ctx, x, y, label, sub, bg) {
-  ctx.font = 'bold 16px system-ui, sans-serif';
-  const w = Math.max(ctx.measureText(label).width, ctx.measureText(sub).width) + 26;
-  ctx.fillStyle = bg;
-  roundRect(ctx, x - w / 2, y - 24, w, 48, 9);
+// THE CALL banner: the public promise, shouted across the pitch the
+// moment it is made — and its settlement when the strike lands.
+export function drawCallBanner(ctx, m, call, t) {
+  if (!m.callFlash || m.callFlash <= 0) return;
+  const standing = call && call.lane;
+  const honoured = !standing && m.callHonoured;
+  const laneName = standing ? call.lane : (call && call.lastLane) || m.callLane;
+  if (!laneName && !honoured) return;
+  const text = standing
+    ? `CALLED: ${laneName} ×2 — THEY HEARD IT`
+    : honoured
+      ? `CALL HONOURED ×2 — +$${m.callBonus || 700} GATE`
+      : `CALL BROKEN — THE BLUFF IS READ`;
+  ctx.font = '900 27px system-ui, sans-serif';
+  const w = ctx.measureText(text).width + 52;
+  const x = PITCH_W / 2 - w / 2;
+  const y = 20;
+  ctx.fillStyle = honoured ? 'rgba(10,84,78,0.94)' : standing ? 'rgba(122,84,4,0.94)' : 'rgba(124,29,18,0.94)';
+  roundRect(ctx, x, y, w, 52, 12);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-  ctx.lineWidth = 1.5;
-  roundRect(ctx, x - w / 2, y - 24, w, 48, 9);
+  ctx.strokeStyle = '#ffd83d';
+  ctx.lineWidth = 3;
+  roundRect(ctx, x, y, w, 52, 12);
   ctx.stroke();
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'center';
-  ctx.fillText(label, x, y - 2);
-  ctx.font = 'bold 11.5px system-ui, sans-serif';
+  ctx.fillText(text, PITCH_W / 2, y + 36);
+  ctx.textAlign = 'left';
+}
+
+function pill(ctx, x, y, label, sub, bg) {
+  ctx.font = 'bold 18px system-ui, sans-serif';
+  const w = Math.max(ctx.measureText(label).width, ctx.measureText(sub).width) + 30;
+  ctx.fillStyle = bg;
+  roundRect(ctx, x - w / 2, y - 27, w, 54, 9);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 1.5;
+  roundRect(ctx, x - w / 2, y - 27, w, 54, 9);
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.fillText(label, x, y - 3);
+  ctx.font = 'bold 13px system-ui, sans-serif';
   ctx.fillStyle = '#ffd83d';
-  ctx.fillText(sub, x, y + 15);
+  ctx.fillText(sub, x, y + 17);
   ctx.textAlign = 'left';
 }
 
@@ -168,39 +209,44 @@ export function drawPlayers(ctx, m, t) {
 
     // shadow
     ctx.fillStyle = 'rgba(0,0,0,0.30)';
-    ellipse(ctx, p.x, p.y + 17, 16, 5);
+    ellipse(ctx, p.x, p.y + 22, 20, 6);
     // legs / boots
     ctx.strokeStyle = '#1c2430';
-    ctx.lineWidth = 4;
-    line(ctx, p.x - 6, py + 10, p.x - 6 + stride, py + 19);
-    line(ctx, p.x + 6, py + 10, p.x + 6 - stride, py + 19);
-    // body: kit shirt
+    ctx.lineWidth = 5;
+    line(ctx, p.x - 8, py + 13, p.x - 8 + stride, py + 24);
+    line(ctx, p.x + 8, py + 13, p.x + 8 - stride, py + 24);
+    // arms, swinging with the stride
+    ctx.strokeStyle = kit;
+    ctx.lineWidth = 5;
+    line(ctx, p.x - 16, py - 2, p.x - 22, py + 8 - stride * 0.6);
+    line(ctx, p.x + 16, py - 2, p.x + 22, py + 8 + stride * 0.6);
+    // body: kit shirt — big enough that kits read at judge scale
     ctx.fillStyle = kit;
-    circleFill(ctx, p.x, py, 16);
+    circleFill(ctx, p.x, py, 21);
     // chest stripe in trim colour
     ctx.fillStyle = trim;
-    ctx.fillRect(p.x - 13, py - 3, 26, 5);
+    ctx.fillRect(p.x - 17, py - 4, 34, 6);
     // shorts arc
     ctx.fillStyle = home ? '#0a3d39' : '#2a2f3a';
     ctx.beginPath();
-    ctx.arc(p.x, py + 4, 13, 0.25 * Math.PI, 0.75 * Math.PI);
+    ctx.arc(p.x, py + 5, 17, 0.25 * Math.PI, 0.75 * Math.PI);
     ctx.fill();
     // outline
     ctx.strokeStyle = 'rgba(10,16,28,0.55)';
-    ctx.lineWidth = 2;
-    circleStroke(ctx, p.x, py, 16);
+    ctx.lineWidth = 2.5;
+    circleStroke(ctx, p.x, py, 21);
     // head + hair
     ctx.fillStyle = SKIN[p.idx % SKIN.length];
-    circleFill(ctx, p.x, py - 7, 6.5);
+    circleFill(ctx, p.x, py - 9, 8.5);
     ctx.fillStyle = '#2a2019';
     ctx.beginPath();
-    ctx.arc(p.x, py - 8.5, 6.5, Math.PI, Math.PI * 2);
+    ctx.arc(p.x, py - 11, 8.5, Math.PI, Math.PI * 2);
     ctx.fill();
     // number, big enough to read shrunk
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 12.5px system-ui, sans-serif';
+    ctx.font = 'bold 16px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(String(p.idx + 1), p.x, py + 9);
+    ctx.fillText(String(p.idx + 1), p.x, py + 12);
     ctx.textAlign = 'left';
     // GK gloves / dive stretch
     if (isGK) {
@@ -224,41 +270,41 @@ export function drawPlayers(ctx, m, t) {
     // carrier ring + name
     if (p === carrier) {
       ctx.strokeStyle = '#ffd83d';
-      ctx.lineWidth = 3;
-      circleStroke(ctx, p.x, py, 22 + Math.sin(t * 6) * 1.6);
-      ctx.font = 'bold 13px system-ui, sans-serif';
+      ctx.lineWidth = 3.5;
+      circleStroke(ctx, p.x, py, 27 + Math.sin(t * 6) * 1.8);
+      ctx.font = 'bold 14px system-ui, sans-serif';
       const w = ctx.measureText(p.name).width + 16;
       ctx.fillStyle = 'rgba(11,18,32,0.88)';
-      roundRect(ctx, p.x - w / 2, py - 46, w, 20, 6);
+      roundRect(ctx, p.x - w / 2, py - 52, w, 21, 6);
       ctx.fill();
       ctx.fillStyle = '#ffd83d';
       ctx.textAlign = 'center';
-      ctx.fillText(p.name, p.x, py - 32);
+      ctx.fillText(p.name, p.x, py - 37);
       ctx.textAlign = 'left';
     }
     // controlled marker
     if (p === m.controlled && !m.demo && p !== carrier) {
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 2.5;
-      circleStroke(ctx, p.x, py, 21);
+      circleStroke(ctx, p.x, py, 26);
     }
     // pressing defender ring
     if (carrier && carrier.team === 'home' && p.team === 'away' && p.idx !== 0) {
       const d = Math.hypot(p.x - carrier.x, p.y - carrier.y);
-      if (d < 78) {
+      if (d < 88) {
         ctx.strokeStyle = 'rgba(255,93,71,0.85)';
         ctx.lineWidth = 2.5;
         ctx.setLineDash([6, 4]);
-        circleStroke(ctx, p.x, py, 21);
+        circleStroke(ctx, p.x, py, 26);
         ctx.setLineDash([]);
       }
     }
     // stamina bar when tired
     if (home && p.stamina < 45) {
       ctx.fillStyle = 'rgba(11,18,32,0.7)';
-      ctx.fillRect(p.x - 14, py - 27, 28, 5);
+      ctx.fillRect(p.x - 16, py - 33, 32, 5);
       ctx.fillStyle = p.stamina < 28 ? '#ff5d47' : '#ffb84d';
-      ctx.fillRect(p.x - 14, py - 27, 28 * (p.stamina / 100), 5);
+      ctx.fillRect(p.x - 16, py - 33, 32 * (p.stamina / 100), 5);
     }
   }
 }
@@ -295,11 +341,11 @@ export function drawBall(ctx, m, t) {
       circleFill(ctx, tr.x, tr.y - Math.min(30, tr.z * 0.2), 3 + f * 6);
     }
   }
-  const lift = Math.min(30, b.z * 0.2);
+  const lift = Math.min(34, b.z * 0.22);
   // shadow stays on the grass so the rise reads
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
-  ellipse(ctx, b.x, b.y + 7, 10 + lift * 0.22, 4);
-  const r = 10 + lift * 0.22;
+  ellipse(ctx, b.x, b.y + 8, 12 + lift * 0.24, 5);
+  const r = 12.5 + lift * 0.24;
   ctx.fillStyle = '#ffffff';
   circleFill(ctx, b.x, b.y - lift, r);
   ctx.strokeStyle = '#1c2430';
@@ -362,10 +408,10 @@ export function drawGoalBanner(ctx, m, t) {
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'center';
   ctx.font = '900 52px system-ui, sans-serif';
-  ctx.fillText(m.goalFor ? 'GOAL!' : 'GOAL CONCEDED', PITCH_W / 2, y + 56);
+  ctx.fillText(m.goalFor ? (m.callHonoured ? 'GOAL! ×2' : 'GOAL!') : 'GOAL CONCEDED', PITCH_W / 2, y + 56);
   ctx.font = 'bold 21px system-ui, sans-serif';
   ctx.fillStyle = '#ffd83d';
-  const sub = m.scorer ? `${m.scorer.name} — ${m.scoreFor}–${m.scoreAgainst} at ${Math.floor(m.clock)}'` : `${m.scoreFor}–${m.scoreAgainst}`;
+  const sub = m.scorer ? `${m.scorer.name} — ${m.scoreFor}–${m.scoreAgainst} at ${Math.floor(m.clock)}'${m.callHonoured ? ' · CALL HONOURED' : ''}` : `${m.scoreFor}–${m.scoreAgainst}`;
   ctx.fillText(sub, PITCH_W / 2, y + 86);
   ctx.textAlign = 'left';
   if (m.goalFor) {
