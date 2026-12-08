@@ -1,59 +1,61 @@
-// LANELOCK hand-in program (Node standard library only).
+// main.ts — LANELOCK's hand-in program.
 //
-// The game lives beside this file as plain static files: game/index.html plus its
-// stylesheet and script, no library and no network request. This program hands the
-// entry in the way the bounty requires: it copies game/ and screenshots/ from the
-// repository into the output directory and writes dossier.json there with the
-// vendored make.fun library, so the judge receives the summary it compares entries
-// by. Outside the grader, MAKEFUN_OUTPUT_DIR stands in for /output.
+// Copies game/ and screenshots/ from this repository into the output
+// directory and writes dossier.json with the make.fun game library, so
+// the dossier describes exactly the files that were copied. Paths
+// resolve from this file's own location; MAKEFUN_OUTPUT_DIR stands in
+// for /output outside the grader. Node.js and Bun both run this file:
+// it uses node:fs, node:path and node:url only — no Bun.* APIs, no
+// build step, no network.
 
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-game.ts';
+import { buildDossier, DossierError } from './vendor/makefun-game.ts';
 
-const repoDir = fileURLToPath(new URL('.', import.meta.url));
-const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const here = dirname(fileURLToPath(import.meta.url));
+const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-// The scorer's caps: text_max_bytes shapes the dossier bytes; the rest refuse an
-// entry the scorer would refuse anyway (screenshot count and size, game file
-// count, total game bytes, path length).
-const caps: DossierCaps = {
+const caps = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
   game_max_files: 993,
   game_max_bytes: 50331648,
-  game_path_max_bytes: 1000,
 };
 
-function copyTree(from: string, to: string): void {
-  mkdirSync(to, { recursive: true });
-  cpSync(from, to, { recursive: true });
-}
-
-function makeReadable(dir: string): void {
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name);
-    if (statSync(path).isDirectory()) makeReadable(path);
-    else chmodSync(path, 0o644);
+function requireInputs(): void {
+  const indexHtml = join(here, 'game', 'index.html');
+  if (!existsSync(indexHtml)) {
+    console.error(`build input missing: ${indexHtml} — run from the repository root layout (game/ beside main.ts)`);
+    process.exit(1);
+  }
+  const shotsDir = join(here, 'screenshots');
+  const shots = existsSync(shotsDir)
+    ? readdirSync(shotsDir).filter((name) => /\.(jpe?g|png)$/i.test(name))
+    : [];
+  if (shots.length < 3) {
+    console.error('build input missing: screenshots/ needs 3 or 4 real renders of the game');
+    process.exit(1);
   }
 }
 
-mkdirSync(outDir, { recursive: true });
-copyTree(join(repoDir, 'game'), join(outDir, 'game'));
-if (existsSync(join(repoDir, 'screenshots'))) {
-  copyTree(join(repoDir, 'screenshots'), join(outDir, 'screenshots'));
-} else {
-  mkdirSync(join(outDir, 'screenshots'), { recursive: true });
+function main(): void {
+  requireInputs();
+  mkdirSync(outputDir, { recursive: true });
+  cpSync(join(here, 'game'), join(outputDir, 'game'), { recursive: true });
+  cpSync(join(here, 'screenshots'), join(outputDir, 'screenshots'), { recursive: true });
+  try {
+    const dossier = buildDossier(outputDir, caps);
+    writeFileSync(join(outputDir, 'dossier.json'), dossier);
+  } catch (error) {
+    if (error instanceof DossierError) {
+      console.error(`dossier refused (${error.limit ?? 'input'}): ${error.message}`);
+    } else {
+      console.error(`dossier failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    process.exit(1);
+  }
+  console.log(`LANELOCK build complete: game, screenshots and dossier.json written to ${outputDir}`);
 }
 
-try {
-  writeFileSync(join(outDir, 'dossier.json'), buildDossier(outDir, caps));
-} catch (err) {
-  if (!(err instanceof DossierError)) throw err;
-  console.error(`main.ts: no dossier.json written: ${err.message}`);
-  process.exitCode = 1;
-}
-
-makeReadable(outDir);
-console.log('LANELOCK handed in: game/, screenshots/ and dossier.json are in the output directory.');
+main();
