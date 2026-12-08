@@ -52,7 +52,10 @@ canvas { display: block; width: 902px; height: auto; border-radius: 6px; box-sha
 .lane.warn { border-color: #ffd83d; }
 .lane.danger { border-color: #ff5d47; background: rgba(124,29,18,.28); }
 .lane.fresh { border-color: #7be0c3; background: rgba(15,122,114,.22); }
-.lane-head { display: flex; justify-content: space-between; font-size: 19px; align-items: baseline; }
+.lane.called { border-color: #ffd83d; border-width: 2px; background: rgba(255,216,61,.14); box-shadow: 0 0 0 1px #ffd83d inset; }
+.lane.called .attack { background: #7a5404; color: #ffe9a8; border-color: #ffd83d; }
+.call-row { color: #ffd83d; }
+.lane-head { display: flex; justify-content: space-between; font-size: 17px; align-items: baseline; }
 .profit { color: #7be0c3; font-weight: 900; font-size: 21px; }
 .lane-foot { color: #9fb2cc; margin: 3px 0; font-size: 12px; font-weight: 700; }
 .attack { background: #14352f; color: #a8ecd9; border: 1px solid #0f7a72; border-radius: 5px; padding: 4px 10px; font-weight: 800; cursor: pointer; }
